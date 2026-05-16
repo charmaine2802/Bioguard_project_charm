@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Biogas Pro | Live Monitor</title>
+    <script src="chart.js"></script>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: #1e293b;
+            --accent: #10b981;
+            --text-main: #f1f5f9;
+            --text-dim: #94a3b8;
+            --danger: #ef4444;
+        }
+
+        body {
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        header {
+            width: 100%;
+            max-width: 1000px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+            border-bottom: 1px solid #334155;
+            padding-bottom: 15px;
+        }
+
+        h1 { margin: 0; font-size: 1.5rem; color: var(--accent); letter-spacing: 1px; }
+
+        .status-tag {
+            font-size: 0.75rem;
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--accent);
+            padding: 4px 12px;
+            border-radius: 20px;
+            border: 1px solid var(--accent);
+        }
+
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 20px;
+            width: 100%;
+            max-width: 1000px;
+        }
+
+        .card {
+            background: var(--card-bg);
+            padding: 25px;
+            border-radius: 16px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);
+            border: 1px solid #334155;
+            transition: transform 0.2s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .card h3 { margin: 0; font-size: 0.9rem; text-transform: uppercase; color: var(--text-dim); }
+        .value { font-size: 2.5rem; font-weight: bold; margin: 15px 0 5px 0; display: block; }
+        .unit { font-size: 1rem; color: var(--text-dim); margin-left: 5px; }
+        
+        .ai-container {
+            width: 100%;
+            max-width: 1000px;
+            margin-top: 20px;
+            box-sizing: border-box;
+        }
+
+        .chart-container {
+            width: 100%;
+            max-width: 1000px;
+            margin-top: 20px;
+            height: 400px;
+            box-sizing: border-box;
+        }
+
+        .update-indicator { font-size: 0.7rem; color: var(--text-dim); margin-top: 20px; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>BIOGAS MONITOR <span style="font-weight: 200;">PRO</span></h1>
+    <div class="status-tag" id="connection-status">● SYSTEM LIVE</div>
+</header>
+
+<div class="dashboard-grid">
+    <div class="card">
+        <h3>Temperature</h3>
+        <span class="value" id="temp">--</span><span class="unit">°C</span>
+    </div>
+    <div class="card">
+        <h3>Humidity</h3>
+        <span class="value" id="hum">--</span><span class="unit">%</span>
+    </div>
+    <div class="card">
+        <h3>Pressure</h3>
+        <span class="value" id="press">--</span><span class="unit">hPa</span>
+    </div>
+    <div class="card">
+        <h3>Gas Level</h3>
+        <span class="value" id="gas">--</span><span class="unit">ppm</span>
+    </div>
+</div>
+
+<!-- AI Diagnostics Panel -->
+<div class="card ai-container">
+    <h3>AI Diagnostic Advisory</h3>
+    <div id="status-text" style="font-size: 1.4rem; font-weight: bold; margin: 10px 0; color: #10b981;">Checking trends...</div>
+    <div id="recs-list" style="margin-top: 15px;"></div>
+</div>
+
+<!-- Chart Panel -->
+<div class="card chart-container">
+    <h3>Production History (Gas vs Temp)</h3>
+    <canvas id="historyChart"></canvas>
+</div>
+
+<div class="update-indicator">Connection State: <span id="sys-status">Initializing...</span> | Last updated: <span id="time">Never</span></div>
+
+<script>
+    let bioChart; 
+
+    function initChart() {
+        // FIXED: Now targets 'historyChart' to match the canvas ID in your layout
+        const ctx = document.getElementById('historyChart').getContext('2d');
+        bioChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [], 
+                datasets: [
+                    { label: 'Methane (ppm)', data: [], borderColor: '#10b981', tension: 0.2, fill: false },
+                    { label: 'Temperature (°C)', data: [], borderColor: '#f59e0b', tension: 0.2, fill: false }
+                ]
+            },
+            options: { 
+                responsive: true, 
+                maintainAspectRatio: false,
+                scales: {
+                    y: { beginAtZero: false }
+                }
+            }
+        });
+    }
+
+    async function updateChartData() {
+        try {
+            const res = await fetch('/api/history');
+            if (!res.ok) return;
+            const history = await res.json();
+
+            if (history && history.length > 0) {
+                const timestamps = history.map(item => new Date(item.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'}));
+                const gasPoints = history.map(item => item.gas);
+                const tempPoints = history.map(item => item.temperature);
+
+                bioChart.data.labels = timestamps;
+                bioChart.data.datasets[0].data = gasPoints;
+                bioChart.data.datasets[1].data = tempPoints;
+                bioChart.update(); 
+            }
+        } catch (err) {
+            console.error("Chart sync error:", err);
+        }
+    }
+
+    async function updateData() {
+        try {
+            const res = await fetch('/api/latest');
+            
+            if (res.status === 401) {
+                window.location.href = '/login';
+                return;
+            }
+
+            const data = await res.json();
+
+            // 1. Update the main Sensor Cards
+            document.getElementById('temp').innerText = data.temperature.toFixed(1);
+            document.getElementById('gas').innerText = data.gas;
+            document.getElementById('press').innerText = data.pressure.toFixed(0);
+            document.getElementById('hum').innerText = data.humidity.toFixed(0);
+            document.getElementById('time').innerText = new Date().toLocaleTimeString();
+
+            // 2. Update the AI Status Header
+            const statusText = document.getElementById('status-text');
+            if (data.analysis && data.analysis.status) {
+                statusText.innerText = data.analysis.status;
+                statusText.style.color = data.analysis.color || '#10b981';
+            }
+
+            // 3. Update the Recommendations List
+            const recsList = document.getElementById('recs-list');
+            recsList.innerHTML = ""; 
+
+            if (data.analysis && data.analysis.recommendations) {
+                data.analysis.recommendations.forEach(rec => {
+                    const recHtml = `
+                        <div style="border-left: 4px solid ${data.analysis.color || '#10b981'}; background: rgba(15, 23, 42, 0.4); padding: 12px; margin-bottom: 10px; border-radius: 8px;">
+                            <div style="font-weight: bold; color: ${data.analysis.color || '#10b981'}; font-size: 0.9rem;">
+                                → ${rec.action}
+                            </div>
+                            <div style="font-size: 0.8rem; color: #94a3b8; margin-top: 4px;">
+                                ${rec.reason}
+                            </div>
+                        </div>
+                    `;
+                    recsList.innerHTML += recHtml;
+                });
+            }
+
+            // 4. Update System Status Indicator
+            document.getElementById('sys-status').innerHTML = '<span style="color: #10b981;">● Connected</span>';
+            document.getElementById('connection-status').innerText = "● SYSTEM LIVE";
+            document.getElementById('connection-status').style.color = "#10b981";
+
+            // 5. Instantly refresh graph data alignment
+            await updateChartData();
+
+        } catch (error) {
+            console.error("Fetch error:", error);
+            document.getElementById('sys-status').innerHTML = '<span style="color: #ef4444;">● Offline</span>';
+            document.getElementById('connection-status').innerText = "● DISCONNECTED";
+            document.getElementById('connection-status').style.color = "#ef4444";
+        }
+    }
+
+    // Initialize sequence
+    initChart();
+    updateData();
+    setInterval(updateData, 5000); 
+</script>
+
+</body>
+</html>
